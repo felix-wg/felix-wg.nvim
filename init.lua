@@ -143,10 +143,6 @@ vim.api.nvim_set_keymap('n', '<leader>sm', '<cmd>Telescope marks<CR>', { desc = 
 vim.api.nvim_set_keymap('n', '<leader>st', ':TodoTelescope<CR>',
   { noremap = true, silent = true, desc = '[S]earch [T]odo comments' })
 
--- keymap show todo comments in current document with fuzzy finder
--- TODO:
---
---
 -- console log var under cursor (only for javascript/typescript)
 vim.api.nvim_create_autocmd("FileType", {
   pattern = { "typescript", "typescriptreact" },
@@ -375,8 +371,24 @@ require('lazy').setup({
         col = 1,
       },
     },
-    config = function()
-      require('gitsigns').setup()
+    config = function(_, opts)
+      local gitsigns = require('gitsigns')
+      gitsigns.setup(opts)
+
+      -- Jump between the git changes (hunks) of the current file. Falls back to
+      -- the built-in motions while in diff mode.
+      local function nav_hunk(direction)
+        return function()
+          if vim.wo.diff then
+            vim.cmd.normal({ direction == 'next' and ']c' or '[c', bang = true })
+          else
+            gitsigns.nav_hunk(direction)
+          end
+        end
+      end
+
+      vim.keymap.set('n', '<leader>gn', nav_hunk('next'), { desc = '[N]ext git change' })
+      vim.keymap.set('n', '<leader>gN', nav_hunk('prev'), { desc = 'Previous git change' })
       vim.keymap.set('n', '<leader>gs', '<cmd>lua require"gitsigns".toggle_signs()<CR>',
         { desc = 'Toggle [G]it [S]igns' })
       vim.keymap.set('n', '<leader>gb', '<cmd>lua require"gitsigns".blame_line()<CR>', { desc = 'Toggle [G]it [B]lame' })
@@ -579,6 +591,7 @@ require('lazy').setup({
         { '<leader>c',  group = '[C]ode',              mode = { 'n', 'x' } },
         { '<leader>d',  group = '[D]ocument' },
         { '<leader>s',  group = '[S]earch' },
+        { '<leader>a',  group = '[A]i' },
         { '<leader>w',  group = '[W]orkspace' },
         { '<leader>t',  group = '[T]oggle' },
         { '<leader>g',  group = '[G]it',               mode = { 'n' } },
@@ -1354,6 +1367,47 @@ require('lazy').setup({
     },
   },
 })
+
+-- Ask about the current visual selection.
+require('ai.ask').setup()
+
+--- Opens a file picked in lazygit in this Neovim instance.
+--- Called by lazygit's `os.open` command (see its config.yml) when a file is
+--- opened with `o`, so the file is edited in a buffer instead of being handed
+--- to the system opener.
+---@param path string Absolute path of the file to open.
+---@return string
+function _G.LazygitOpenFile(path)
+  local file = vim.fn.fnameescape(vim.fn.fnamemodify(path, ':p'))
+
+  local function edit()
+    vim.cmd('edit ' .. file)
+  end
+
+  local term
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.bo[buf].buftype == 'terminal' and vim.api.nvim_buf_get_name(buf):match('lazygit') then
+      term = buf
+      break
+    end
+  end
+
+  if term == nil then
+    vim.schedule(edit)
+    return ''
+  end
+
+  -- lazygit.nvim runs this once the terminal job exited and the floating
+  -- window is closed, so the file lands in the window lazygit was opened from.
+  vim.g.lazygit_on_exit_callback = function()
+    vim.g.lazygit_on_exit_callback = nil
+    edit()
+  end
+  -- Quit lazygit, which triggers the callback above.
+  vim.api.nvim_chan_send(vim.b[term].terminal_job_id, 'q')
+
+  return ''
+end
 
 -- The line beneath this is called `modeline`. See `:help modeline`
 -- vim: ts=2 sts=2 sw=2 et
